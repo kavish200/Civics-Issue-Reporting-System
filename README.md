@@ -1,106 +1,146 @@
 # Civics Issue Reporting System
 
-A full-stack, enterprise-grade civic issue reporting and management platform designed to connect citizens with municipal officers and administrators.
+A civic issue reporting platform with a citizen/officer mobile app, mobile API, and browser-based administration panel.
 
----
+## Project layout
 
-## 🏛️ System Architecture
+- `mobile/` - Expo React Native app for citizens and officers.
+- `MobileBackend/` - Express API for the mobile app (default port `5001`).
+- `Backend/` - Express admin API (default port `5000`) and seed script.
+- `Backend/admin-panel/` - Vite administration UI.
+- `shared/` - Shared MongoDB models and domain services.
 
-The project consists of three main parts:
-1. **`mobile/`**: React Native (Expo Router) cross-platform mobile application for **Citizens** and **Officers**.
-2. **`MobileBackend/`**: Node.js/Express REST API serving the mobile clients with JWT authentication, issue lifecycle management, geo-queries, image uploads, and push notification tokens.
-3. **`Backend/`**: Administrative and duplicate-candidate backend management system with core data models and testing suites.
+## Prerequisites
 
-```
-Civics-Issue-Reporting-System/
-├── Backend/                 # Admin backend & test suites
-├── MobileBackend/           # Mobile API server (Port 5001)
-├── mobile/                  # React Native mobile app (Expo)
-│   ├── app/                 # Expo Router file-based screens
-│   │   ├── (auth)/          # Login & registration flows
-│   │   ├── (citizen)/       # Citizen tabs: Feed, Report, Map, Profile, Drafts
-│   │   └── (officer)/       # Officer tabs: Assigned tasks, Map, Profile
-│   └── src/                 # Reusable components, hooks, api client, theme
-└── shared/                  # Common domain models, validation, and rules
-```
+- Node.js 20.19 or newer and npm (required by the Vite 8 admin panel).
+- MongoDB running locally or a MongoDB Atlas connection string.
+- Expo Go or an Android/iOS emulator to run the mobile app.
 
----
+Install workspace dependencies from the repository root:
 
-## ✨ Features by Role
-
-### 🧑‍💼 Citizen Features
-- **Issue Submission Flow**: Multi-step reporting wizard with live camera capture / gallery picker, automated compression, GPS lock, interactive Leaflet map pin adjustment, and category selection.
-- **Offline Resilience & Drafts**: Report issues even with no internet connection. Submissions are saved securely to local storage (`AsyncStorage`) and auto-synced when connection resumes.
-- **Interactive Map**: View real-time cluster map of nearby reported issues.
-- **Status Tracking & Timeline**: Live status updates (`Submitted` → `Under Review` → `Assigned` → `In Progress` → `Resolved` / `Rejected`).
-- **Citizen Confirmation & Ratings**: Confirm issue resolution or submit feedback.
-
-### 👮 Officer Features
-- **Assigned Tasks Feed**: Direct dashboard of complaints assigned to the officer with priority indicators.
-- **Progress Updates with Evidence**: Update complaint status (`In Progress`, `Resolved`) with remarks and photographic proof directly from the field.
-- **Geographic Task Map**: View all assigned issues plotted on an interactive map.
-
----
-
-## 🚀 Quick Start Guide
-
-### 1. Prerequisites
-- **Node.js**: v18 or later
-- **MongoDB**: Local MongoDB instance running on `mongodb://localhost:27017` or MongoDB Atlas URI.
-- **Expo Go** (optional for physical device testing) or **Android Studio Emulator**.
-
----
-
-### 2. Start the Backend Server
-
-```bash
-cd MobileBackend
+```sh
 npm install
-npm start
 ```
-*The server will start on `http://localhost:5001` (or your LAN IP for physical device testing).*
 
----
+## Environment variables
 
-### 3. Start the Mobile App
+Create separate `.env` files in `Backend/`, `MobileBackend/`, and `mobile/` as applicable. Never commit real credentials.
 
-```bash
+### Admin API and seeding (`Backend/.env`)
+
+| Variable | Required | Default / purpose |
+|---|---|---|
+| `MONGO_URI` | Yes | MongoDB connection string. |
+| `JWT_SECRET` | Yes | Secret used to sign and verify API tokens. |
+| `PORT` | No | Admin API port; defaults to `5000`. |
+| `JWT_EXPIRES_IN` | No | Token lifetime; defaults to `7d`. |
+| `NODE_ENV` | No | Set to `development` to include detailed API errors. |
+| `ADMIN_NAME`, `ADMIN_EMAIL`, `ADMIN_PASSWORD` | No | Seeded admin identity; defaults are defined in `Backend/scripts/seed.js`. |
+| `OFFICER1_NAME`, `OFFICER1_EMAIL`, `OFFICER1_PASSWORD` | No | First seeded officer identity. |
+| `OFFICER2_NAME`, `OFFICER2_EMAIL`, `OFFICER2_PASSWORD` | No | Second seeded officer identity. |
+
+### Mobile API (`MobileBackend/.env`)
+
+| Variable | Required | Default / purpose |
+|---|---|---|
+| `MONGO_URI` | Yes | MongoDB connection string. |
+| `JWT_SECRET` | Yes | Must match the secret used by the API that issues the user's token. |
+| `PORT` | No | Mobile API port; defaults to `5001`. |
+| `HOST` | No | Bind address; defaults to `0.0.0.0`. |
+| `JWT_EXPIRES_IN` | No | Token lifetime; defaults to `7d`. |
+| `NODE_ENV` | No | Set to `development` to include detailed API errors; tests set `test`. |
+| `AUTO_DISPATCH` | No | Automatically assigns new reports unless set to `false`. |
+| `GEMINI_API_KEY` | No | Enables Gemini-assisted report/photo validation. |
+| `GEMINI_MODEL` | No | Gemini model; defaults to `gemini-3.5-flash-lite`. |
+| `GEMINI_TIMEOUT_MS` | No | Timeout for Gemini validation requests. |
+| `CLOUDINARY_CLOUD_NAME` | No | Optional Cloudinary upload target. `CLOUDINARY_NAME` is also accepted by the upload helper. |
+| `CLOUDINARY_API_KEY` | No | Optional Cloudinary API key. |
+| `CLOUDINARY_API_SECRET` | No | Optional Cloudinary API secret. |
+
+If Cloudinary is not configured or an upload fails, images are saved under `MobileBackend/uploads/`.
+Use the same `MONGO_URI` and `JWT_SECRET` in both backends when they are serving the same users and data.
+
+### Mobile app (`mobile/.env`)
+
+| Variable | Required | Purpose |
+|---|---|---|
+| `EXPO_PUBLIC_API_URL` | Yes | Mobile API base URL, including `/api`. Use `http://10.0.2.2:5001/api` for the Android emulator, `http://localhost:5001/api` for the web/local environment, or your computer's LAN IP for a physical device. |
+
+### Admin panel (`Backend/admin-panel/.env`)
+
+| Variable | Required | Default / purpose |
+|---|---|---|
+| `VITE_API_URL` | No | Admin API base URL; defaults to `http://localhost:5000/api`. |
+
+## Run locally
+
+Start MongoDB first. In separate terminals, start both APIs:
+
+```sh
+npm run dev -w Backend
+npm run dev -w MobileBackend
+```
+
+Seed the admin and officer accounts (the script reads `Backend/.env`):
+
+```sh
+npm run seed -w Backend
+```
+
+Start the Vite admin panel:
+
+```sh
+cd Backend/admin-panel
+npm install
+npm run dev
+```
+
+Start the Expo app:
+
+```sh
 cd mobile
 npm install
-```
-
-Configure your `.env` file in `mobile/`:
-```env
-EXPO_PUBLIC_API_URL=http://localhost:5001/api
-```
-*(Tip: If testing on an Android Emulator, use `http://10.0.2.2:5001/api`. For a physical phone, use your machine's local Wi-Fi IP e.g. `http://192.168.1.X:5001/api`).*
-
-Start the Expo development server:
-```bash
 npx expo start --clear
 ```
 
-- Press `a` to run on Android Emulator.
-- Press `w` to run on Web Browser.
-- Scan the QR code using Expo Go on your mobile device.
+Choose the `EXPO_PUBLIC_API_URL` host based on where the app runs; `localhost` on a physical phone refers to the phone, not your development computer.
 
----
+## Features
 
-## 🔑 Default Roles & Accounts
+- Citizen issue reporting with image and location capture, plus offline drafts and sync.
+- AI-assisted legitimacy/photo validation when Gemini is configured.
+- Nearby duplicate detection using report location, category, and configured matching rules.
+- Priority scoring based on category severity, duplicate report count, and issue age.
+- Automatic officer dispatch with active-workload balancing.
+- In-app and push-token notifications for assignments and issue status updates.
+- Officer progress updates with remarks and separate resolution proof images.
+- Citizen issue tracking, resolution confirmation, ratings, and feedback.
+- Admin API and dashboard for managing users and issues.
 
-| Role | Access Scope |
-|---|---|
-| **Citizen** | Report issues, track complaints, view nearby map, manage offline drafts. |
-| **Officer** | View assigned issues, update work progress with photos and remarks. |
-| **Admin** | Web administrative dashboard for department management. |
+## Tests and checks
 
----
+Run the repository Jest suites (including shared and backend tests):
 
-## 🛠️ Verification & Quality Checks
+```sh
+npm test -- --runInBand
+```
 
-Run the TypeScript type check across the mobile codebase:
-```bash
+Run only the MobileBackend tests:
+
+```sh
+npm test -w MobileBackend -- --runInBand
+```
+
+Type-check the mobile app:
+
+```sh
 cd mobile
 npx tsc --noEmit
 ```
-*(Passing with 0 errors)*
+
+Build the admin panel:
+
+```sh
+cd Backend/admin-panel
+npm run build
+```

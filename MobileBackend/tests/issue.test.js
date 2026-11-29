@@ -3,35 +3,48 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const dotenv = require('dotenv');
 const jwt = require('jsonwebtoken');
+const fs = require('fs');
+const path = require('path');
 dotenv.config(); // Load .env file
 
 let app;
 let mongoServer;
 let adminToken;
-let citizenToken;
-let officerToken;
 let testUser;
 let testOfficer;
-let testAdmin;
 let Issue;
 let User;
 
 // Increase timeout for MongoDB Memory Server initialization
-jest.setTimeout(10000);
+jest.setTimeout(180000);
+
+const createToken = (userId, role) => jwt.sign(
+  { userId: userId.toString(), role },
+  process.env.JWT_SECRET,
+  { expiresIn: '1h' }
+);
+
+const citizenRequestToken = () => createToken(
+  testUser?._id || new mongoose.Types.ObjectId(),
+  'citizen'
+);
+
+const officerRequestToken = () => createToken(
+  testOfficer?._id || new mongoose.Types.ObjectId(),
+  'officer'
+);
 
 beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   const uri = mongoServer.getUri();
   process.env.MONGO_URI = uri;
   process.env.JWT_SECRET = 'testjwtsecret';
+  process.env.NODE_ENV = 'test';
 
-  // Now load the app and models after setting env vars
-  app = require('../server');
+  await mongoose.connect(uri);
   Issue = require('../../shared/models/Issue');
   User = require('../../shared/models/User');
-
-  // Wait a bit for mongoose to connect
-  await new Promise(resolve => setTimeout(resolve, 1000));
+  app = require('../server');
 });
 
 afterAll(async () => {
@@ -40,7 +53,9 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  // Clear collections
+  testUser = null;
+  testOfficer = null;
+  adminToken = createToken(new mongoose.Types.ObjectId(), 'admin');
   await Issue.deleteMany({});
   await User.deleteMany({});
 });
@@ -58,7 +73,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .post('/api/issues/create')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .field('category', issueData.category)
         .field('description', issueData.description)
         .field('latitude', issueData.latitude)
@@ -119,7 +134,7 @@ describe('Issue Endpoints', () => {
     it('should reject missing required fields', async () => {
       const response = await request(app)
         .post('/api/issues/create')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .field('category', 'road_damage')
         .field('description', 'Test description')
         // Missing latitude and longitude
@@ -132,7 +147,7 @@ describe('Issue Endpoints', () => {
     it('should reject invalid category', async () => {
       const response = await request(app)
         .post('/api/issues/create')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .field('category', 'invalid_category')
         .field('description', 'Test description')
         .field('latitude', '22.7196')
@@ -175,7 +190,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get('/api/issues/myIssues')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .query({ page: 1, limit: 10 });
 
       expect(response.status).toBe(200);
@@ -218,7 +233,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get('/api/issues/myIssues')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .query({ status: 'Submitted' });
 
       expect(response.status).toBe(200);
@@ -248,13 +263,68 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get(`/api/issues/getIssue/${issue._id}`)
-        .set('Authorization', `Bearer ${citizenToken}`);
+        .set('Authorization', `Bearer ${citizenRequestToken()}`);
 
       expect(response.status).toBe(200);
       expect(response.body.issue).toHaveProperty('_id');
       expect(response.body.issue._id.toString()).toBe(issue._id.toString());
       expect(response.body.issue.description).toBe('Test issue');
       expect(response.body.issue.reporter).toHaveProperty('name', 'Test Citizen');
+    });
+
+    it('should allow an administrator to read any issue', async () => {
+      testUser = await User.create({
+        name: 'Test Citizen',
+        email: 'citizen@example.com',
+        password: 'password123',
+        role: 'citizen'
+      });
+      const issue = await Issue.create({
+        category: 'road_damage',
+        description: 'Admin-visible issue',
+        location: { type: 'Point', coordinates: [75.8577, 22.7196] },
+        reporter: testUser._id,
+        priorityScore: 0.7,
+        priority: 'High'
+      });
+
+      const response = await request(app)
+        .get(`/api/issues/getIssue/${issue._id}`)
+        .set('Authorization', `Bearer ${adminToken}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.issue._id).toBe(issue._id.toString());
+    });
+
+    it('should allow the assigned officer to read an issue', async () => {
+      testUser = await User.create({
+        name: 'Test Citizen',
+        email: 'citizen@example.com',
+        password: 'password123',
+        role: 'citizen'
+      });
+      testOfficer = await User.create({
+        name: 'Test Officer',
+        email: 'officer@example.com',
+        password: 'password123',
+        role: 'officer'
+      });
+      const issue = await Issue.create({
+        category: 'road_damage',
+        description: 'Assigned issue',
+        location: { type: 'Point', coordinates: [75.8577, 22.7196] },
+        reporter: testUser._id,
+        assignedTo: testOfficer._id,
+        priorityScore: 0.7,
+        priority: 'High'
+      });
+
+      const response = await request(app)
+        .get(`/api/issues/getIssue/${issue._id}`)
+        .set('Authorization', `Bearer ${officerRequestToken()}`);
+
+      expect(response.status).toBe(200);
+      expect(response.body.issue._id).toBe(issue._id.toString());
     });
 
     it('should return 403 for non-owner non-officer non-admin', async () => {
@@ -285,7 +355,7 @@ describe('Issue Endpoints', () => {
       // Try to access with different user (officer)
       const response = await request(app)
         .get(`/api/issues/getIssue/${issue._id}`)
-        .set('Authorization', `Bearer ${officerToken}`);
+        .set('Authorization', `Bearer ${officerRequestToken()}`);
 
       expect(response.status).toBe(403);
       expect(response.body.message).toBe('Access denied');
@@ -303,7 +373,7 @@ describe('Issue Endpoints', () => {
       const fakeId = new mongoose.Types.ObjectId();
       const response = await request(app)
         .get(`/api/issues/getIssue/${fakeId}`)
-        .set('Authorization', `Bearer ${citizenToken}`);
+        .set('Authorization', `Bearer ${citizenRequestToken()}`);
 
       expect(response.status).toBe(404);
       expect(response.body.message).toBe('Issue not found');
@@ -342,8 +412,8 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get('/api/issues/nearby')
-        .set('Authorization', `Bearer ${citizenToken}`)
-        .query({ lat: '22.7196', lng: '75.8577', radius: '1000' }); // 1km radius
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
+        .query({ latitude: '22.7196', longitude: '75.8577', radius: '1000' }); // 1km radius
 
       expect(response.status).toBe(200);
       expect(response.body.issues).toHaveLength(1);
@@ -381,7 +451,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get('/api/issues/nearby')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .query({ lat: '22.7196', lng: '75.8577', category: 'garbage' });
 
       expect(response.status).toBe(200);
@@ -400,7 +470,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .get('/api/issues/nearby')
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .query({ lat: '22.7196' }); // Missing lng
 
       expect(response.status).toBe(400);
@@ -437,7 +507,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .patch(`/api/issues/progress/${issue._id}`)
-        .set('Authorization', `Bearer ${officerToken}`)
+        .set('Authorization', `Bearer ${officerRequestToken()}`)
         .send({ status: 'In Progress', remark: 'Started work' });
 
       expect(response.status).toBe(200);
@@ -490,6 +560,51 @@ describe('Issue Endpoints', () => {
       expect(response.status).toBe(403);
       expect(response.body.message).toBe('You are not assigned to this issue');
     });
+
+    it('should save progress proof without replacing the report image', async () => {
+      testUser = await User.create({
+        name: 'Test Citizen',
+        email: 'citizen@example.com',
+        password: 'password123',
+        role: 'citizen'
+      });
+      testOfficer = await User.create({
+        name: 'Test Officer',
+        email: 'officer@example.com',
+        password: 'password123',
+        role: 'officer'
+      });
+      const issue = await Issue.create({
+        category: 'road_damage',
+        description: 'Issue with original image',
+        image: '/uploads/report-image.jpg',
+        location: { type: 'Point', coordinates: [75.8577, 22.7196] },
+        reporter: testUser._id,
+        assignedTo: testOfficer._id,
+        priorityScore: 0.6,
+        priority: 'Medium'
+      });
+
+      const cloudinaryApiKey = process.env.CLOUDINARY_API_KEY;
+      process.env.CLOUDINARY_API_KEY = '';
+      let response;
+      try {
+        response = await request(app)
+          .patch(`/api/issues/progress/${issue._id}`)
+          .set('Authorization', `Bearer ${officerRequestToken()}`)
+          .field('status', 'In Progress')
+          .attach('image', Buffer.from('proof image'), 'proof.jpg');
+      } finally {
+        if (cloudinaryApiKey === undefined) delete process.env.CLOUDINARY_API_KEY;
+        else process.env.CLOUDINARY_API_KEY = cloudinaryApiKey;
+      }
+
+      expect(response.status).toBe(200);
+      expect(response.body.issue.image).toBe('/uploads/report-image.jpg');
+      expect(response.body.issue.resolutionImages).toHaveLength(1);
+      expect(response.body.issue.resolutionImages[0]).toMatch(/^\/uploads\/issue-/);
+      fs.unlinkSync(path.join(__dirname, '..', response.body.issue.resolutionImages[0]));
+    });
   });
 
   describe('POST /api/issues/confirm/:id', () => {
@@ -514,7 +629,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .post(`/api/issues/confirm/${issue._id}`)
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .send({ confirmed: true, rating: 5, feedback: 'Great job!' });
 
       expect(response.status).toBe(200);
@@ -544,7 +659,7 @@ describe('Issue Endpoints', () => {
 
       const response = await request(app)
         .post(`/api/issues/confirm/${issue._id}`)
-        .set('Authorization', `Bearer ${citizenToken}`)
+        .set('Authorization', `Bearer ${citizenRequestToken()}`)
         .send({ confirmed: true, rating: 5 });
 
       expect(response.status).toBe(422);
@@ -579,7 +694,7 @@ describe('Issue Endpoints', () => {
       // Try to confirm with officer
       const response = await request(app)
         .post(`/api/issues/confirm/${issue._id}`)
-        .set('Authorization', `Bearer ${officerToken}`)
+        .set('Authorization', `Bearer ${officerRequestToken()}`)
         .send({ confirmed: true, rating: 5 });
 
       expect(response.status).toBe(403);

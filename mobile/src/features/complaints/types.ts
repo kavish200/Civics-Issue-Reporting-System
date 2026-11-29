@@ -22,6 +22,7 @@ export interface Issue {
   category: IssueCategory;
   description: string;
   image?: string;
+  resolutionImages?: string[];
   location: LocationPoint;
   status: IssueStatus;
   statusHistory: StatusHistoryItem[];
@@ -44,18 +45,6 @@ export interface Issue {
   };
   createdAt: string;
   updatedAt: string;
-}
-
-export interface LocalDraft {
-  id: string;
-  category: IssueCategory;
-  description: string;
-  latitude: number;
-  longitude: number;
-  address?: string;
-  imageUri?: string;
-  createdAt: string;
-  lastAttemptError?: string;
 }
 
 export interface CreateIssueInput {

@@ -7,6 +7,7 @@ const issueSchema = new mongoose.Schema({
   category: { type: String, required: true, enum: categoryValues },
   description: { type: String, required: true },
   image: { type: String },
+  resolutionImages: { type: [String], default: [] },
   location: {
     type: { type: String, enum: ['Point'], required: true },
     coordinates: { type: [Number], required: true },

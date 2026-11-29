@@ -40,7 +40,7 @@ async function changeStatus(issue, newStatus, actor, remark, bypass) {
   const createdDate = issue.createdAt ? new Date(issue.createdAt) : new Date();
   const now = new Date();
   const daysOpen = Math.max(0, Math.floor((now.getTime() - createdDate.getTime()) / (1000 * 60 * 60 * 24)));
-  const reportCount = issue.duplicateCandidate ? 1 : 0;
+  const reportCount = issue.duplicateCandidate ? 2 : 1;
   const { score, level } = calculatePriorityForIssue(issue.category, reportCount, daysOpen);
   issue.priorityScore = score;
   issue.priority = level;

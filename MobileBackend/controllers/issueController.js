@@ -162,12 +162,27 @@ const createIssue = async (req, res, next) => {
 
 const getMyIssues = async (req, res, next) => {
   try {
-    const issues = await Issue.find({ reporter: req.user.id })
-      .sort({ createdAt: -1 })
-      .populate('assignedTo', 'name')
-      .populate('statusHistory.changedBy', 'name');
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 20));
+    const filter = { reporter: req.user.id };
+    if (req.query.status) filter.status = req.query.status;
 
-    res.json({ issues });
+    const [issues, count] = await Promise.all([
+      Issue.find(filter)
+        .sort({ createdAt: -1 })
+        .skip((page - 1) * limit)
+        .limit(limit)
+        .populate('assignedTo', 'name')
+        .populate('statusHistory.changedBy', 'name'),
+      Issue.countDocuments(filter)
+    ]);
+
+    res.json({
+      issues,
+      page,
+      totalPages: Math.ceil(count / limit),
+      count
+    });
   } catch (err) {
     next(err);
   }
@@ -175,26 +190,33 @@ const getMyIssues = async (req, res, next) => {
 
 const getNearbyIssues = async (req, res, next) => {
   try {
-    const { latitude, longitude, radius = 5000 } = req.query;
+    const latitude = req.query.latitude ?? req.query.lat;
+    const longitude = req.query.longitude ?? req.query.lng;
+    const radius = Number.parseInt(req.query.radius, 10) || 5000;
+    const lat = Number.parseFloat(latitude);
+    const lng = Number.parseFloat(longitude);
 
-    if (!latitude || !longitude) {
-      return res.status(400).json({ message: 'latitude and longitude required' });
+    if (latitude === undefined || longitude === undefined || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      return res.status(400).json({ message: 'lat and lng are required' });
     }
 
-    const issues = await Issue.find({
+    const filter = {
       location: {
         $near: {
           $geometry: {
             type: 'Point',
-            coordinates: [parseFloat(longitude), parseFloat(latitude)]
+            coordinates: [lng, lat]
           },
-          $maxDistance: parseInt(radius)
+          $maxDistance: radius
         }
       }
-    })
-    .sort({ createdAt: -1 })
-    .populate('reporter', 'name')
-    .populate('assignedTo', 'name');
+    };
+    if (req.query.category) filter.category = req.query.category;
+
+    const issues = await Issue.find(filter)
+      .sort({ createdAt: -1 })
+      .populate('reporter', 'name')
+      .populate('assignedTo', 'name');
 
     res.json({ issues });
   } catch (err) {
@@ -210,6 +232,16 @@ const getIssueById = async (req, res, next) => {
       .populate('statusHistory.changedBy', 'name');
 
     if (!issue) return res.status(404).json({ message: 'Issue not found' });
+
+    const reporterId = issue.reporter?._id?.toString() || issue.reporter?.toString();
+    const assignedOfficerId = issue.assignedTo?._id?.toString() || issue.assignedTo?.toString();
+    const isReporter = reporterId === req.user.id;
+    const isAssignedOfficer = req.user.role === 'officer' && assignedOfficerId === req.user.id;
+    const isAdmin = req.user.role === 'admin';
+    if (!isReporter && !isAssignedOfficer && !isAdmin) {
+      return res.status(403).json({ message: 'Access denied' });
+    }
+
     res.json({ issue });
   } catch (err) {
     next(err);
@@ -249,17 +281,11 @@ const updateProgress = async (req, res, next) => {
     }
 
     if (req.file) {
-      const imageUrl = await new Promise((resolve, reject) => {
-        const uploadStream = cloudinary.uploader.upload_stream(
-          { folder: 'civics-issues' },
-          (error, result) => {
-            if (error) reject(error);
-            else resolve(result.secure_url);
-          }
-        );
-        uploadStream.end(req.file.buffer);
-      });
-      issue.image = imageUrl;
+      const proofImage = await saveUploadedFile(req.file);
+      if (!proofImage) {
+        return res.status(500).json({ message: 'Unable to save resolution proof image' });
+      }
+      issue.resolutionImages.push(proofImage);
     }
 
     const actor = { _id: req.user.id, id: req.user.id };
