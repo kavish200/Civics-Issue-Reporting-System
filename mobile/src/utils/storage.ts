@@ -18,6 +18,7 @@ export interface DraftReport {
   createdAt: string;
   error?: string;
   lastAttemptError?: string;
+  lastAttemptStatus?: number;
 }
 
 export async function saveDraft(draft: DraftReport): Promise<void> {

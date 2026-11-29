@@ -22,9 +22,9 @@ beforeAll(async () => {
       }
     });
     const uri = mongoServer.getUri();
-
     process.env.MONGO_URI = uri;
     process.env.JWT_SECRET = 'testjwtsecret';
+    process.env.NODE_ENV = 'test';
     process.env.CLOUDINARY_NAME = 'test';
     process.env.CLOUDINARY_API_KEY = 'test';
     process.env.CLOUDINARY_API_SECRET = 'test';

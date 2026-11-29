@@ -2,7 +2,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import NetInfo from '@react-native-community/netinfo';
 import * as FileSystem from 'expo-file-system';
+import axios from 'axios';
 import { apiClient } from '../../api';
+import { useAuthStore } from '../auth/store';
 import {
   saveDraft,
   getDrafts,
@@ -111,9 +113,16 @@ export function useMyIssuesWithCache(page: number, status?: string) {
 }
 
 async function retryPendingDrafts() {
+  if (isRetryingPendingDrafts || useAuthStore.getState().user?.role !== 'citizen') {
+    return;
+  }
+
+  isRetryingPendingDrafts = true;
   try {
     const drafts = await getDrafts();
-    const pendingDrafts = drafts.filter((d) => d.error);
+    const pendingDrafts = drafts.filter(
+      (d) => (d.error || d.lastAttemptError) && d.lastAttemptStatus !== 403
+    );
 
     for (const draft of pendingDrafts) {
       try {
@@ -124,10 +133,14 @@ async function retryPendingDrafts() {
     }
   } catch (err) {
     console.error('Failed to retry drafts:', err);
+  } finally {
+    isRetryingPendingDrafts = false;
   }
 }
 
-export async function submitDraft(draft: any) {
+let isRetryingPendingDrafts = false;
+
+export async function submitDraft(draft: DraftReport) {
   const formData = new FormData();
   formData.append('category', draft.category);
   formData.append('description', draft.description);
@@ -148,12 +161,29 @@ export async function submitDraft(draft: any) {
     } as any);
   }
 
-  const response = await apiClient.post('/issues/create', formData, {
-    headers: {
-      'Content-Type': 'multipart/form-data',
-    },
-    transformRequest: (data) => data,
-  });
+  let response;
+  try {
+    response = await apiClient.post('/issues/create', formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+      transformRequest: (data) => data,
+    });
+  } catch (err) {
+    const lastAttemptStatus = axios.isAxiosError(err) ? err.response?.status : undefined;
+    const responseMessage = axios.isAxiosError(err) ? err.response?.data?.message : undefined;
+    await saveDraft({
+      ...draft,
+      lastAttemptStatus,
+      lastAttemptError:
+        typeof responseMessage === 'string'
+          ? responseMessage
+          : err instanceof Error
+            ? err.message
+            : 'Unable to submit draft.',
+    });
+    throw err;
+  }
 
   await deleteDraft(draft.id);
   return response.data;

@@ -16,6 +16,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import * as Location from 'expo-location';
 import { useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
 import { ScreenContainer } from '../../src/components/ScreenContainer';
 import { TextField } from '../../src/components/TextField';
 import { Button } from '../../src/components/Button';
@@ -26,6 +27,8 @@ import { saveDraft, getDrafts, deleteDraft } from '../../src/utils/storage';
 import { useTheme } from '../../src/theme';
 import { CATEGORIES, IssueCategory } from '../../src/constants';
 
+const createClientId = () => `client-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
 export default function ReportIssueScreen() {
   const { colors, spacing, typography, radii } = useTheme();
   const router = useRouter();
@@ -35,6 +38,7 @@ export default function ReportIssueScreen() {
   const [category, setCategory] = useState<IssueCategory>('road_damage');
   const [description, setDescription] = useState('');
   const [imageUri, setImageUri] = useState<string | null>(null);
+  const [clientId, setClientId] = useState<string | null>(null);
 
   const [latitude, setLatitude] = useState<number>(22.7196);
   const [longitude, setLongitude] = useState<number>(75.8577);
@@ -62,6 +66,7 @@ export default function ReportIssueScreen() {
       const drafts = await getDrafts();
       const draft = drafts.find((d) => d.id === draftId);
       if (draft) {
+        setClientId(draft.clientId || null);
         setCategory((draft.category as IssueCategory) || 'road_damage');
         setDescription(draft.description || '');
         if (draft.latitude) setLatitude(draft.latitude);
@@ -171,9 +176,11 @@ export default function ReportIssueScreen() {
     setIsSavingDraft(true);
     try {
       const draftId = params.draftId || `draft-${Date.now()}`;
+      const savedClientId = clientId || createClientId();
+      setClientId(savedClientId);
       await saveDraft({
         id: draftId,
-        clientId: `client-${Date.now()}`,
+        clientId: savedClientId,
         category,
         description: description.trim(),
         latitude,
@@ -200,6 +207,9 @@ export default function ReportIssueScreen() {
       return;
     }
 
+    const submissionClientId = clientId || createClientId();
+    setClientId(submissionClientId);
+
     try {
       const result = await createIssueMutation.mutateAsync({
         category,
@@ -208,6 +218,7 @@ export default function ReportIssueScreen() {
         longitude,
         address,
         imageUri: imageUri || undefined,
+        clientId: submissionClientId,
       });
 
       // If this was saved from an existing draft, remove it from drafts now
@@ -222,13 +233,26 @@ export default function ReportIssueScreen() {
       setIsDuplicateCandidate(result.duplicateCandidate);
     } catch (err: any) {
       console.warn('Complaint submit error:', err?.message || err);
+      const responseMessage = axios.isAxiosError(err)
+        ? err.response?.data?.message
+        : undefined;
+      const errorMessage = typeof responseMessage === 'string'
+        ? responseMessage
+        : err instanceof Error
+          ? err.message
+          : 'Unable to submit report.';
+      const responseStatus = axios.isAxiosError(err) ? err.response?.status : undefined;
+      const unableToReachServer =
+        axios.isAxiosError(err) &&
+        ((!err.response && Boolean(err.request)) ||
+          (responseStatus !== undefined && responseStatus >= 500 && responseStatus < 600));
 
       // Save to drafts on error so user never loses their data!
       try {
         const draftId = params.draftId || `draft-${Date.now()}`;
         await saveDraft({
           id: draftId,
-          clientId: `client-${Date.now()}`,
+          clientId: submissionClientId,
           category,
           description: description.trim(),
           latitude,
@@ -236,7 +260,8 @@ export default function ReportIssueScreen() {
           address,
           imageFileName: imageUri || undefined,
           createdAt: new Date().toISOString(),
-          lastAttemptError: err?.response?.data?.message || err?.message || 'Connection failed',
+          lastAttemptError: errorMessage,
+          lastAttemptStatus: responseStatus,
         });
         queryClient.invalidateQueries({ queryKey: ['drafts'] });
       } catch (saveErr) {
@@ -245,7 +270,9 @@ export default function ReportIssueScreen() {
 
       Alert.alert(
         'Saved to Local Drafts',
-        `Unable to reach server (${err?.response?.data?.message || 'Network offline'}). Your report has been safely saved to Local Drafts.`,
+        unableToReachServer
+          ? `Unable to reach server (${errorMessage}). Your report has been safely saved to Local Drafts.`
+          : `${errorMessage} Your report has been safely saved to Local Drafts.`,
         [
           {
             text: 'View Drafts',
